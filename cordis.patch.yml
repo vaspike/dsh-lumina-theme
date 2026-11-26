@@ -1,0 +1,4 @@
+- insert:
+    - id: lumina-theme
+      name: 'dsh-lumina-theme'
+      config: {}

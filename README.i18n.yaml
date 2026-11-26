@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/dsh-lumina-theme/README.md
+/:
+  en: c00c5a862b61b954
+  zh: 3bb9237cce20cf6a
+/dsh-lumina-theme:
+  en: 6c63f23515df1890
+  zh: 13caaeb2bb284ca0
+/dsh-lumina-theme/summary:
+  en: e294eabd10394977
+  zh: a7ffb6d3a6ed4852
+/dsh-lumina-theme/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: b178afb8374ae952
+/dsh-lumina-theme/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 23816953c89cecf5
+/dsh-lumina-theme/use-this-package/configure-the-theme:
+  en: f93db8210b026f12
+  zh: 080937c6f83afa0d
+/dsh-lumina-theme/use-this-package/adjust-colors-and-reading-opacity:
+  en: 0b5744cbffbc7a22
+  zh: fa107c9582dc857b
+/dsh-lumina-theme/use-this-package/persistence-and-recovery:
+  en: 5c073a692eaae3b3
+  zh: 063f5f2509a1b871
+/dsh-lumina-theme/understand-the-implementation:
+  en: 3d883c96344b1a50
+  zh: 95b79f587bd88fb9
+/dsh-lumina-theme/model-experience:
+  en: 37a2143f7a436aee
+  zh: 42839345d6645e02
+/dsh-lumina-theme/model-experience/kv-cache-effect:
+  en: f40be8fb018ce187
+  zh: 892c32e80461860c
+/dsh-lumina-theme/known-limitations-and-deferred-work:
+  en: 7b1f3d96f187ea34
+  zh: 7cffd64b832378aa
+/dsh-lumina-theme/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: da7889ebf877d93b
