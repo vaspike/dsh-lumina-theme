@@ -10,8 +10,8 @@ const instrumented = source.replace(
   "    return {\n      inject: ['theme', 'slots', 'locale', 'configForms'],",
   `    globalThis.__luminaTest = {
       hexToRgb, rgbToOklch, oklchToHex, contrastRatio, mixColors, buildPaletteTokens,
-      extractColorAnalysis, generatePalettes, sourceFromPreference,
-      DEFAULT_FIELDS, DEFAULT_PREFERENCES, PALETTE_KEYS, COLOR_FIELD, en, zh,
+      extractColorAnalysis, generatePalettes, sourceFromPreference, normalizePresets,
+      DEFAULT_FIELDS, DEFAULT_PREFERENCES, PALETTE_KEYS, COLOR_FIELD, APPEARANCE_KEYS, PRESET_VISIBLE, en, zh,
     }
     return {
       inject: ['theme', 'slots', 'locale', 'configForms'],`,
@@ -104,6 +104,29 @@ assert.equal(core.sourceFromPreference('local', 'image').id, 'daylight', 'Durabl
 const storedName = 'image-123e4567-e89b-12d3-a456-426614174000.png'
 assert.equal(core.sourceFromPreference(`stored:${storedName}`, 'image').url, `/lumina-theme/media/${storedName}`)
 assert.equal(core.sourceFromPreference('stored:../../evil.png', 'image').id, 'daylight', 'Stored names must be validated')
+
+assert.equal(core.APPEARANCE_KEYS.length, 19, 'A preset snapshots every appearance field')
+assert.equal(core.PRESET_VISIBLE, 6)
+const presetSource = `stored:${storedName}`
+const rawPresets = [
+  { id: 'p1', name: '  My preset  ', type: 'image', source: presetSource, prefs: { surface: 75, lightAccent: '#aabbcc', paletteMode: 'manual' } },
+  { id: 'p1', name: 'duplicate id', type: 'image', source: presetSource, prefs: {} },
+  { id: 'p2', name: '   ', type: 'image', source: presetSource, prefs: {} },
+  { id: 'p3', name: 'bad type', type: 'audio', source: 'url:https://example.com/a.mp3', prefs: {} },
+  { id: 'p4', name: 'builtin source', type: 'video', source: 'preset:daylight', prefs: {} },
+  { id: 'p5', name: 'bad stored', type: 'image', source: 'stored:../../evil.png', prefs: {} },
+  { id: 'p6', name: 'Remote', type: 'video', source: 'url:https://example.com/a.mp4', prefs: {} },
+  null,
+]
+const presets = [...core.normalizePresets(rawPresets)]
+assert.deepEqual(presets.map(preset => preset.id), ['p1', 'p6'], 'Only well-formed user presets survive')
+assert.equal(presets[0].name, 'My preset', 'Names are trimmed')
+assert.equal(presets[0].prefs.surface, 75)
+assert.equal(presets[0].prefs.lightAccent, '#aabbcc')
+assert.equal(presets[0].prefs.paletteMode, 'manual')
+assert.equal(presets[0].prefs.textSurface, core.DEFAULT_PREFERENCES.textSurface, 'Missing snapshot fields fall back to defaults')
+assert.deepEqual([...core.normalizePresets(undefined)], [])
+assert.deepEqual([...core.normalizePresets('nope')], [])
 
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 assert.equal(manifest.version, '0.1.0')

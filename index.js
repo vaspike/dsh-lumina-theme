@@ -6,7 +6,31 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 
-const color = value => z.string().default(value).volatile()
+/** Appearance fields shared by live preferences and saved preset snapshots. */
+function appearanceFields() {
+  return {
+    surface: z.number().step(1).min(60).max(100).default(92),
+    textSurface: z.number().step(1).min(60).max(100).default(80),
+    blur: z.number().step(1).min(0).max(20).default(2),
+    shade: z.number().step(1).min(0).max(70).default(12),
+    protection: z.boolean().default(true),
+    autoplay: z.boolean().default(true),
+    paletteMode: z.union(['default', 'generated', 'manual']).default('default'),
+    lightBase: z.string().default('#edf2ee'),
+    lightSurface: z.string().default('#ffffff'),
+    lightPrimary: z.string().default('#222b26'),
+    lightSecondary: z.string().default('#58675e'),
+    lightAccent: z.string().default('#386b8c'),
+    lightBorder: z.string().default('#223d2f'),
+    darkBase: z.string().default('#0d120f'),
+    darkSurface: z.string().default('#1a231d'),
+    darkPrimary: z.string().default('#e5ece7'),
+    darkSecondary: z.string().default('#a0aea4'),
+    darkAccent: z.string().default('#8eb9d6'),
+    darkBorder: z.string().default('#dcebe0'),
+  }
+}
+const volatileFields = fields => Object.fromEntries(Object.entries(fields).map(([key, schema]) => [key, schema.volatile()]))
 
 /** DSH data home, same precedence as dsh-home-paths minus the configured-path override. */
 const DSH_HOME = (process.env.DSH_HOME || '').trim() || path.join(os.homedir(), '.dsh')
@@ -33,25 +57,14 @@ export const Config = z.object({
   media: z.union(['image', 'video']).default('image').volatile(),
   imageSource: z.string().default('preset:daylight').volatile(),
   videoSource: z.string().default('preset:kk8t46').volatile(),
-  surface: z.number().step(1).min(60).max(100).default(92).volatile(),
-  textSurface: z.number().step(1).min(60).max(100).default(80).volatile(),
-  blur: z.number().step(1).min(0).max(20).default(2).volatile(),
-  shade: z.number().step(1).min(0).max(70).default(12).volatile(),
-  protection: z.boolean().default(true).volatile(),
-  autoplay: z.boolean().default(true).volatile(),
-  paletteMode: z.union(['default', 'generated', 'manual']).default('default').volatile(),
-  lightBase: color('#edf2ee'),
-  lightSurface: color('#ffffff'),
-  lightPrimary: color('#222b26'),
-  lightSecondary: color('#58675e'),
-  lightAccent: color('#386b8c'),
-  lightBorder: color('#223d2f'),
-  darkBase: color('#0d120f'),
-  darkSurface: color('#1a231d'),
-  darkPrimary: color('#e5ece7'),
-  darkSecondary: color('#a0aea4'),
-  darkAccent: color('#8eb9d6'),
-  darkBorder: color('#dcebe0'),
+  ...volatileFields(appearanceFields()),
+  presets: z.array(z.object({
+    id: z.string().required(),
+    name: z.string().required(),
+    type: z.union(['image', 'video']).required(),
+    source: z.string().required(),
+    prefs: z.object(appearanceFields()).required(),
+  })).default([]).volatile(),
 })
 
 /** Read a request body into a Buffer, rejecting once it exceeds the cap. */
@@ -89,16 +102,17 @@ async function serveFile(request, file, mime) {
   return new Response(Readable.toWeb(fs.createReadStream(file)), { headers: { ...baseHeaders, 'Content-Length': String(size) } })
 }
 
-/** Names currently referenced by the durable media preferences. */
+/** Names currently referenced by the durable media preferences or saved presets. */
 function referencedNames(config) {
   const names = new Set()
-  for (const field of ['imageSource', 'videoSource']) {
-    const value = config?.[field]?.get?.()
+  const add = value => {
     if (typeof value === 'string' && value.startsWith('stored:')) {
       const name = value.slice(7)
       if (NAME_RE.test(name)) names.add(name)
     }
   }
+  for (const field of ['imageSource', 'videoSource']) add(config?.[field]?.get?.())
+  for (const preset of config?.presets?.get?.() ?? []) add(preset?.source)
   return names
 }
 

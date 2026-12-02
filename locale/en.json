@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Lumina theme",
-    "description": "Mist-blue palettes, image and video backgrounds, independent reading opacity, and local smart color generation. Open Settings → General → Lumina theme and choose Customize to configure media, transparency, and six base colors. Generated palettes apply automatically and can be edited. Images and video frames are analyzed locally; remote media requires CORS for analysis. Local files must be selected again after a restart. Media renders inside Conversation content, while the sidebar, Settings, and global panels keep solid surfaces. Disable the theme to restore the built-in palette and remove media."
+    "description": "Mist-blue palettes, image and video backgrounds, independent reading opacity, and local smart color generation. Turn the theme on or off in Settings → General → Lumina theme; detailed options live in the dedicated Lumina theme tab while enabled. Configure media, transparency, and six base colors, and save uploaded or URL backgrounds together with their appearance as named presets for quick switching. Generated palettes apply automatically and can be edited. Images and video frames are analyzed locally; remote media requires CORS for analysis. Local files are copied into the DSH data directory and survive restarts. Media renders inside Conversation content, while the sidebar, Settings, and global panels keep solid surfaces. Disable the theme to restore the built-in palette and remove media."
   }
 }

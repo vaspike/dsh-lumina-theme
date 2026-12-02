@@ -21,12 +21,16 @@ window.__ModuleLoader__.load({
       surface: 92, textSurface: 80, blur: 2, shade: 12, protection: true, autoplay: true, paletteMode: 'default',
       ...Object.fromEntries(['light', 'dark'].flatMap(scheme => PALETTE_KEYS.map(key => [COLOR_FIELD(scheme, key), DEFAULT_FIELDS[scheme][key]]))),
     }
+    /* Appearance fields a preset snapshots; media selection and enabled stay out. */
+    const APPEARANCE_KEYS = ['surface', 'textSurface', 'blur', 'shade', 'protection', 'autoplay', 'paletteMode',
+      ...['light', 'dark'].flatMap(scheme => PALETTE_KEYS.map(key => COLOR_FIELD(scheme, key)))]
+    const PRESET_NAME_MAX = 24
+    const PRESET_VISIBLE = 6
     const en = {
       'settings.title': 'Lumina theme',
       'settings.description': 'Mist-blue palettes, media backgrounds, and local smart colors',
-      'settings.expand': 'Customize',
-      'settings.collapse': 'Hide customization',
       'settings.enabled': 'Enable Lumina theme',
+      'settings.generalHint': 'Detailed options live in the Lumina theme tab.',
       'settings.loading': 'Loading preferences…',
       'background.title': 'Background',
       'background.image': 'Image',
@@ -40,6 +44,13 @@ window.__ModuleLoader__.load({
       'background.localVideo': 'Choose local video',
       'background.localNote': 'Local files are copied into the DSH data directory and referenced from there, so they survive restarts.',
       'background.remoteNote': 'Remote media can be displayed without pixel access; smart analysis requires CORS.',
+      'preset.nameLabel': 'Save current background and appearance as a preset',
+      'preset.namePlaceholder': 'Preset name',
+      'preset.save': 'Save preset',
+      'preset.delete': 'Delete preset',
+      'preset.deleteConfirm': 'Click again to delete',
+      'preset.expand': 'Show all',
+      'preset.collapse': 'Collapse',
       'palette.title': 'Smart palette',
       'palette.description': 'Generated colors apply automatically. Edit any base color; other layers derive from these values.',
       'palette.reanalyze': 'Analyze background',
@@ -97,14 +108,18 @@ window.__ModuleLoader__.load({
       'notice.mediaRestored': 'Media loading failed; the previous working background was restored',
       'notice.mediaError': 'Media loading failed; check the URL, format, or browser access',
       'notice.invalidColor': 'Use a #RRGGBB color value',
+      'notice.presetSaved': 'Preset saved',
+      'notice.presetApplied': 'Preset applied',
+      'notice.presetDeleted': 'Preset deleted',
+      'notice.presetNameRequired': 'Enter a preset name first',
+      'notice.presetSourceRequired': 'Only uploaded or URL backgrounds can be saved as presets',
       'notice.dismiss': 'Dismiss notice',
     }
     const zh = {
       'settings.title': 'Lumina 主题',
       'settings.description': '雾蓝色板、媒体背景与本地智能配色',
-      'settings.expand': '自定义',
-      'settings.collapse': '收起自定义',
       'settings.enabled': '启用 Lumina 主题',
+      'settings.generalHint': '详细设置位于「Lumina 主题」标签页。',
       'settings.loading': '正在载入设置…',
       'background.title': '背景',
       'background.image': '图片',
@@ -118,6 +133,13 @@ window.__ModuleLoader__.load({
       'background.localVideo': '选择本地视频',
       'background.localNote': '本地文件会复制到 DSH 数据目录并从那里引用，重启后仍然可用。',
       'background.remoteNote': '远程媒体可直接显示；智能分析需要服务器允许 CORS 读取。',
+      'preset.nameLabel': '将当前背景与外观保存为预设',
+      'preset.namePlaceholder': '预设名称',
+      'preset.save': '保存预设',
+      'preset.delete': '删除预设',
+      'preset.deleteConfirm': '再次点击确认删除',
+      'preset.expand': '展开全部',
+      'preset.collapse': '收起',
       'palette.title': '智能配色',
       'palette.description': '生成后自动应用。可修改任意基础色，其余层级自动派生。',
       'palette.reanalyze': '重新分析背景',
@@ -175,6 +197,11 @@ window.__ModuleLoader__.load({
       'notice.mediaRestored': '媒体加载失败，已恢复上一个可用背景',
       'notice.mediaError': '媒体加载失败，请检查地址、格式或浏览器访问限制',
       'notice.invalidColor': '请输入 #RRGGBB 格式的颜色值',
+      'notice.presetSaved': '预设已保存',
+      'notice.presetApplied': '预设已应用',
+      'notice.presetDeleted': '预设已删除',
+      'notice.presetNameRequired': '请先输入预设名称',
+      'notice.presetSourceRequired': '仅上传或 URL 背景可保存为预设',
       'notice.dismiss': '关闭提示',
     }
 
@@ -353,6 +380,48 @@ window.__ModuleLoader__.load({
       return { kind: 'preset', id, preference: fallback, url: PRESETS[id].url, nameKey: PRESETS[id].nameKey }
     }
 
+    /* crypto.randomUUID is secure-context-only; the GUI may be served over plain
+       HTTP on a LAN address, so build a v4 UUID from getRandomValues instead. */
+    function randomId() {
+      const bytes = new Uint8Array(16)
+      crypto.getRandomValues(bytes)
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+    }
+    function normalizePreferences(value) {
+      const result = { ...DEFAULT_PREFERENCES, ...(value || {}) }
+      for (const key of ['surface', 'textSurface', 'blur', 'shade']) {
+        if (typeof result[key] !== 'number') result[key] = DEFAULT_PREFERENCES[key]
+      }
+      for (const scheme of ['light', 'dark']) for (const key of PALETTE_KEYS) {
+        const field = COLOR_FIELD(scheme, key)
+        if (!/^#[\da-f]{6}$/i.test(result[field])) result[field] = DEFAULT_PREFERENCES[field]
+      }
+      return result
+    }
+    /** Keep only well-formed user presets; snapshot fields fall back to defaults. */
+    function normalizePresets(value) {
+      if (!Array.isArray(value)) return []
+      const seen = new Set()
+      const result = []
+      for (const entry of value) {
+        if (entry === null || typeof entry !== 'object') continue
+        const { id, name, type, source } = entry
+        if (typeof id !== 'string' || id === '' || seen.has(id)) continue
+        if (typeof name !== 'string' || name.trim() === '') continue
+        if (type !== 'image' && type !== 'video') continue
+        if (typeof source !== 'string' || (!source.startsWith('stored:') && !source.startsWith('url:'))) continue
+        if (sourceFromPreference(source, type).preference !== source) continue
+        const normalized = normalizePreferences(entry.prefs)
+        const prefs = Object.fromEntries(APPEARANCE_KEYS.map(key => [key, normalized[key]]))
+        seen.add(id)
+        result.push({ id, name: name.trim().slice(0, PRESET_NAME_MAX), type, source, prefs })
+      }
+      return result
+    }
+
     function drawMediaToCanvas(media, width, height) {
       if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw new Error('invalid-media-dimensions')
       const scale = Math.min(96 / width, 96 / height, 1)
@@ -486,7 +555,7 @@ window.__ModuleLoader__.load({
       const pending = new Map()
       const videos = new Set()
       let snapshot = {
-        revision: 0, ready: false, preferences: { ...DEFAULT_PREFERENCES },
+        revision: 0, ready: false, preferences: { ...DEFAULT_PREFERENCES }, presets: [], appliedPresetId: null,
         sources: { image: sourceFromPreference(DEFAULT_SOURCE.image, 'image'), video: sourceFromPreference(DEFAULT_SOURCE.video, 'video') },
         analysis: { status: 'idle', recommended: null, swatches: [], monochrome: false, accent: null },
         notice: null, colorScheme: ctx.theme.getTheme().active.colorScheme, videoPlaying: false,
@@ -502,6 +571,7 @@ window.__ModuleLoader__.load({
       let analyzedMediaKey = null
       let disposed = false
       let manualPaused = false
+      let applyingPreset = false
       const observable = {
         getSnapshot: () => snapshot,
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
@@ -510,8 +580,8 @@ window.__ModuleLoader__.load({
         snapshot = { ...snapshot, revision: snapshot.revision + 1 }
         for (const listener of listeners) listener()
       }
-      function notify(code, detail = '') {
-        snapshot = { ...snapshot, notice: { code, detail } }
+      function notify(code, detail = '', tone = '') {
+        snapshot = { ...snapshot, notice: { code, detail, tone } }
         publish()
       }
       function syncTheme() {
@@ -521,21 +591,12 @@ window.__ModuleLoader__.load({
         if (themeDisposer !== null) { themeDisposer(); themeDisposer = null }
         if (snapshot.preferences.enabled) themeDisposer = ctx.theme.overrideTokens('dsh-lumina-theme', paletteTokenOverrides(snapshot.preferences))
       }
-      function normalizePreferences(value) {
-        const result = { ...DEFAULT_PREFERENCES, ...(value || {}) }
-        for (const key of ['surface', 'textSurface', 'blur', 'shade']) {
-          if (typeof result[key] !== 'number') result[key] = DEFAULT_PREFERENCES[key]
-        }
-        for (const scheme of ['light', 'dark']) for (const key of PALETTE_KEYS) {
-          const field = COLOR_FIELD(scheme, key)
-          if (!/^#[\da-f]{6}$/i.test(result[field])) result[field] = DEFAULT_PREFERENCES[field]
-        }
-        return result
-      }
       function updateFromForm() {
         if (disposed) return
         const previousSources = snapshot.sources
-        const preferences = { ...normalizePreferences(form.getSnapshot().value), ...Object.fromEntries(pending) }
+        const { presets: rawPresets, ...fields } = { ...form.getSnapshot().value, ...Object.fromEntries(pending) }
+        const presets = normalizePresets(rawPresets)
+        const preferences = normalizePreferences(fields)
         const sources = {}
         for (const type of ['image', 'video']) {
           const field = SOURCE_FIELD[type]
@@ -557,38 +618,36 @@ window.__ModuleLoader__.load({
             if (cancelAnalysisLoad !== null) { cancelAnalysisLoad(); cancelAnalysisLoad = null }
           }
         }
-        snapshot = { ...snapshot, ready: form.getSnapshot().value !== undefined, preferences, sources }
+        snapshot = { ...snapshot, ready: form.getSnapshot().value !== undefined, preferences, sources, presets }
         if (preferences.media === 'solid') lastValidMedia = { type: 'solid', source: null, preference: null }
         syncTheme()
         publish()
       }
+      function persistPending() {
+        const entries = [...pending.entries()]
+        if (entries.length === 0) return Promise.resolve()
+        const ops = entries.map(([field, value]) => ({ op: 'set', path: [field], value }))
+        const settle = () => { for (const [field, value] of entries) if (pending.get(field) === value) pending.delete(field); updateFromForm() }
+        return form.mutate(ops).then(accepted => {
+          settle()
+          if (!accepted) notify('notice.saveFailed')
+        }).catch(() => { settle(); notify('notice.saveFailed') })
+      }
       function schedulePersist() {
         persistGeneration += 1
         if (persistTimer !== null) clearTimeout(persistTimer)
-        const generation = persistGeneration
-        persistTimer = setTimeout(() => {
-          persistTimer = null
-          const entries = [...pending.entries()]
-          if (entries.length === 0) return
-          const ops = entries.map(([field, value]) => ({ op: 'set', path: [field], value }))
-          void form.mutate(ops).then(accepted => {
-            if (!accepted) {
-              for (const [field, value] of entries) if (pending.get(field) === value) pending.delete(field)
-              updateFromForm()
-              notify('notice.saveFailed')
-              return
-            }
-            for (const [field, value] of entries) if (pending.get(field) === value) pending.delete(field)
-            updateFromForm()
-          }).catch(() => {
-            for (const [field, value] of entries) if (pending.get(field) === value) pending.delete(field)
-            updateFromForm()
-            notify('notice.saveFailed')
-          })
-        }, 180)
-        return generation
+        persistTimer = setTimeout(() => { persistTimer = null; void persistPending() }, 180)
+      }
+      function flushPersist() {
+        if (persistTimer !== null) { clearTimeout(persistTimer); persistTimer = null }
+        return persistPending()
       }
       function setPreferences(patch) {
+        /* A direct source/appearance edit breaks the applied-preset match; saving or
+           deleting presets (presets-only patch) and the enable toggle do not. */
+        if (!applyingPreset && snapshot.appliedPresetId !== null && Object.keys(patch).some(key => key !== 'presets' && key !== 'enabled')) {
+          snapshot = { ...snapshot, appliedPresetId: null }
+        }
         for (const [field, value] of Object.entries(patch)) pending.set(field, value)
         updateFromForm()
         schedulePersist()
@@ -597,6 +656,51 @@ window.__ModuleLoader__.load({
         const preference = `preset:${id}`
         if (sourceFromPreference(preference, type).preference !== preference) return
         setPreferences({ media: type, [SOURCE_FIELD[type]]: preference })
+      }
+      function savePreset(type, rawName) {
+        let name = String(rawName ?? '').trim().slice(0, PRESET_NAME_MAX)
+        if (name === '') { notify('notice.presetNameRequired'); return false }
+        const source = snapshot.preferences[SOURCE_FIELD[type]]
+        if (typeof source !== 'string' || (!source.startsWith('stored:') && !source.startsWith('url:'))) {
+          notify('notice.presetSourceRequired'); return false
+        }
+        const taken = new Set(snapshot.presets.filter(preset => preset.type === type).map(preset => preset.name))
+        if (taken.has(name)) {
+          const base = name.slice(0, PRESET_NAME_MAX - 4)
+          let suffix = 2
+          while (taken.has(`${base} ${suffix}`)) suffix += 1
+          name = `${base} ${suffix}`
+        }
+        const prefs = Object.fromEntries(APPEARANCE_KEYS.map(key => [key, snapshot.preferences[key]]))
+        setPreferences({ presets: [...snapshot.presets, { id: randomId(), name, type, source, prefs }] })
+        notify('notice.presetSaved', name, 'success')
+        return true
+      }
+      function applyPreset(id) {
+        const preset = snapshot.presets.find(entry => entry.id === id)
+        if (preset === undefined) return
+        const source = sourceFromPreference(preset.source, preset.type)
+        /* Restore the snapshot verbatim: a saved default/manual palette must not be
+           regenerated when the media loads, so mark it analyzed ahead of the switch. */
+        if (preset.prefs.paletteMode !== 'generated') analyzedMediaKey = `${preset.type}:${source.url}`
+        applyingPreset = true
+        setPreferences({ media: preset.type, [SOURCE_FIELD[preset.type]]: preset.source, ...preset.prefs })
+        applyingPreset = false
+        snapshot = { ...snapshot, appliedPresetId: id }
+        notify('notice.presetApplied', preset.name, 'success')
+      }
+      function deletePreset(id) {
+        const preset = snapshot.presets.find(entry => entry.id === id)
+        if (preset === undefined) return
+        const patch = { presets: snapshot.presets.filter(entry => entry.id !== id) }
+        if (snapshot.preferences[SOURCE_FIELD[preset.type]] === preset.source) {
+          const fallback = DEFAULT_SOURCE[preset.type]
+          patch[SOURCE_FIELD[preset.type]] = fallback
+          /* Keep the restored appearance: don't let auto-analysis regenerate over it. */
+          if (snapshot.preferences.paletteMode !== 'generated') analyzedMediaKey = `${preset.type}:${sourceFromPreference(fallback, preset.type).url}`
+        }
+        setPreferences(patch)
+        notify('notice.presetDeleted', preset.name, 'success')
       }
       function loadRemote(type, raw) {
         try {
@@ -724,13 +828,14 @@ window.__ModuleLoader__.load({
       return {
         observable,
         actions: {
-          setPreferences, selectPreset, loadRemote, loadLocalFile, setPaletteColor,
+          setPreferences, selectPreset, savePreset, applyPreset, deletePreset, loadRemote, loadLocalFile, setPaletteColor,
           cleanupMedia: async () => {
             try {
+              await flushPersist()
               const res = await fetch('/lumina-theme/api/media/cleanup', { method: 'POST' })
               if (!res.ok) { notify('notice.cleanFailed'); return }
               const { removed } = await res.json()
-              notify('notice.cleaned', String(removed.length))
+              notify('notice.cleaned', String(removed.length), 'success')
             } catch { notify('notice.cleanFailed') }
           },
           setScheme: scheme => { if (scheme === 'light' || scheme === 'dark') ctx.theme.setTheme(scheme) },
@@ -834,7 +939,16 @@ window.__ModuleLoader__.load({
       .lumina-segmented button { min-width: 72px; min-height: 30px; padding: 5px 12px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
       .lumina-segmented button[aria-pressed='true'] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
       .lumina-source { margin-top: 14px; }
-      .lumina-preset-row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .lumina-preset-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .lumina-preset-chip { display: inline-flex; align-items: stretch; }
+      .lumina-preset-chip > .lumina-button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+      .lumina-preset-delete { min-width: 30px; padding: 7px 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 1; }
+      .lumina-preset-delete.confirm { color: var(--dsw-alias-label-on-color); background: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+      .lumina-preset-chip:has(> .lumina-button[aria-pressed='true']) .lumina-preset-delete { border-color: var(--dsw-alias-border-selected); }
+      .lumina-save-field { margin-top: 12px; }
+      .lumina-save-row { display: flex; gap: 8px; align-items: center; }
+      .lumina-save-row .lumina-input { flex: 1 1 auto; max-width: 280px; }
+      .lumina-page { border-bottom: 0; padding-top: 4px; }
       .lumina-url-row { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
       .lumina-url-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .lumina-field { min-width: 0; }
@@ -864,11 +978,12 @@ window.__ModuleLoader__.load({
       .lumina-range input { width: 100%; accent-color: var(--dsw-alias-state-business-primary); }
       .lumina-warning, .lumina-notice { margin-top: 12px; padding: 9px 11px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-state-warn-tertiary); color: var(--dsw-alias-state-warn-label); font-size: 11px; }
       .lumina-notice { display: flex; justify-content: space-between; gap: 12px; }
+      .lumina-notice.success { background: var(--dsw-alias-card-tile-fill); color: var(--dsw-alias-label-primary); }
       .lumina-notice button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; }
       .lumina-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
       .lumina-actions .lumina-note { margin: 0; }
       .lumina-badge { display: inline-flex; padding: 3px 8px; border-radius: 999px; corner-shape: round; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); font-size: 10px; }
-      @media (hover: hover) { .lumina-button:hover, .lumina-file:hover { background: var(--dsw-alias-card-fill-hover); } .lumina-button.primary:hover { background: var(--dsw-alias-button-info-hover); } }
+      @media (hover: hover) { .lumina-button:hover, .lumina-file:hover { background: var(--dsw-alias-card-fill-hover); } .lumina-button.primary:hover { background: var(--dsw-alias-button-info-hover); } .lumina-preset-delete:hover { color: var(--dsw-alias-state-error-primary); } .lumina-preset-delete.confirm:hover { color: var(--dsw-alias-label-on-color); background: var(--dsw-alias-state-error-primary); } }
       @media (max-width: 700px) {
         .lumina-settings-row { align-items: flex-start; gap: 12px; }
         .lumina-settings-actions { flex-direction: column; align-items: flex-end; }
@@ -897,7 +1012,7 @@ window.__ModuleLoader__.load({
     }
     function Notice({ notice, onDismiss, t }) {
       if (!notice) return null
-      return h('div', { className: 'lumina-notice', role: 'status' },
+      return h('div', { className: `lumina-notice${notice.tone ? ` ${notice.tone}` : ''}`, role: 'status' },
         h('span', null, `${t(notice.code)}${notice.detail ? ` · ${notice.detail}` : ''}`),
         h('button', { type: 'button', onClick: onDismiss, 'aria-label': t('notice.dismiss') }, '×'))
     }
@@ -937,11 +1052,41 @@ window.__ModuleLoader__.load({
     function SourceEditor({ type, state, actions, t }) {
       const source = state.sources[type]
       const [url, setUrl] = React.useState('')
+      const [presetName, setPresetName] = React.useState('')
+      const [showAll, setShowAll] = React.useState(false)
+      const [confirmId, setConfirmId] = React.useState(null)
       const inputId = React.useId()
+      const nameId = React.useId()
+      React.useEffect(() => {
+        if (confirmId === null) return undefined
+        const timer = setTimeout(() => setConfirmId(null), 3000)
+        return () => clearTimeout(timer)
+      }, [confirmId])
       const sourceName = source.nameKey ? t(source.nameKey) : source.label
+      const builtin = (type === 'image' ? IMAGE_PRESETS : VIDEO_PRESETS).map(id => ({ kind: 'builtin', id, name: t(PRESETS[id].nameKey), preference: `preset:${id}` }))
+      const items = [...builtin, ...state.presets.filter(preset => preset.type === type).map(preset => ({ kind: 'user', id: preset.id, name: preset.name, preference: preset.source }))]
+      /* Keep the applied preset visible even when the row is collapsed. */
+      let visible = showAll ? items : items.slice(0, PRESET_VISIBLE)
+      if (!showAll && state.appliedPresetId !== null && !visible.some(item => item.kind === 'user' && item.id === state.appliedPresetId)) {
+        const active = items.find(item => item.kind === 'user' && item.id === state.appliedPresetId)
+        if (active !== undefined) visible = [...visible.slice(0, PRESET_VISIBLE - 1), active]
+      }
+      const canSave = source.preference.startsWith('stored:') || source.preference.startsWith('url:')
+      const save = () => { if (actions.savePreset(type, presetName)) { setPresetName(''); setShowAll(true) } }
+      const remove = item => { if (confirmId === item.id) { actions.deletePreset(item.id); setConfirmId(null) } else setConfirmId(item.id) }
       return h('div', { className: 'lumina-source' },
         h('div', { className: 'lumina-preset-row' },
-          (type === 'image' ? IMAGE_PRESETS : VIDEO_PRESETS).map(id => h('button', { key: id, type: 'button', className: 'lumina-button', 'aria-pressed': source.preference === `preset:${id}`, onClick: () => actions.selectPreset(type, id) }, t(PRESETS[id].nameKey)))),
+          visible.map(item => item.kind === 'builtin'
+            ? h('button', { key: `builtin:${item.id}`, type: 'button', className: 'lumina-button', 'aria-pressed': source.preference === item.preference, onClick: () => actions.selectPreset(type, item.id) }, item.name)
+            : h('span', { key: `user:${item.id}`, className: 'lumina-preset-chip' },
+              h('button', { type: 'button', className: 'lumina-button', 'aria-pressed': state.appliedPresetId === item.id, onClick: () => actions.applyPreset(item.id) }, item.name),
+              h('button', { type: 'button', className: `lumina-button lumina-preset-delete${confirmId === item.id ? ' confirm' : ''}`, 'aria-label': `${t(confirmId === item.id ? 'preset.deleteConfirm' : 'preset.delete')}: ${item.name}`, title: `${t(confirmId === item.id ? 'preset.deleteConfirm' : 'preset.delete')}: ${item.name}`, onClick: () => remove(item) }, '×'))),
+          items.length > PRESET_VISIBLE && h('button', { type: 'button', className: 'lumina-button text', 'aria-expanded': showAll, onClick: () => setShowAll(value => !value) }, showAll ? t('preset.collapse') : `${t('preset.expand')} (${items.length})`)),
+        canSave && h('div', { className: 'lumina-field lumina-save-field' },
+          h('label', { className: 'lumina-label', htmlFor: nameId }, t('preset.nameLabel')),
+          h('div', { className: 'lumina-save-row' },
+            h('input', { id: nameId, className: 'lumina-input', value: presetName, maxLength: PRESET_NAME_MAX, placeholder: t('preset.namePlaceholder'), spellcheck: false, onChange: event => setPresetName(event.target.value), onKeyDown: event => { if (event.key === 'Enter') save() } }),
+            h('button', { type: 'button', className: 'lumina-button primary', disabled: presetName.trim() === '', onClick: save }, t('preset.save')))),
         h('div', { className: 'lumina-url-row' },
           h('div', { className: 'lumina-field' },
             h('label', { className: 'lumina-label', htmlFor: inputId }, t(`background.${type}Url`)),
@@ -955,43 +1100,59 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'lumina-button', onClick: actions.toggleVideo }, t(state.videoPlaying ? 'video.pause' : 'video.play')),
           h('span', { className: 'lumina-note' }, t(state.videoPlaying ? 'video.playing' : 'video.paused'))))
     }
-    function LuminaSettings({ useLumina, actions, t }) {
+    /* General settings keeps only the master toggle; the full panel lives in the
+       dedicated settings.section tab, registered while the theme is enabled. */
+    function LuminaGeneralRow({ useLumina, actions, t }) {
       const state = useLumina(value => value)
-      const [expanded, setExpanded] = React.useState(false)
       return h('div', { className: 'lumina-settings' },
         h('style', null, SETTINGS_CSS),
         h('div', { className: 'lumina-settings-row' },
-          h('div', null, h('div', { className: 'lumina-settings-title' }, t('settings.title')), h('div', { className: 'lumina-settings-description' }, t('settings.description'))),
+          h('div', null,
+            h('div', { className: 'lumina-settings-title' }, t('settings.title')),
+            h('div', { className: 'lumina-settings-description' }, t('settings.description')),
+            state.preferences.enabled && h('div', { className: 'lumina-settings-description' }, t('settings.generalHint'))),
           h('div', { className: 'lumina-settings-actions' },
-            h(Switch, { checked: state.preferences.enabled, onChange: value => actions.setPreferences({ enabled: value }), label: t('settings.enabled') }),
-            h('button', { type: 'button', className: 'lumina-button', 'aria-expanded': expanded, onClick: () => setExpanded(value => !value) }, t(expanded ? 'settings.collapse' : 'settings.expand')))),
-        !state.ready && h('div', { className: 'lumina-note' }, t('settings.loading')),
-        expanded && state.ready && h('div', { className: 'lumina-panel' },
-          h(Notice, { notice: state.notice, onDismiss: actions.dismissNotice, t }),
-          h('section', { className: 'lumina-section' },
-            h('div', { className: 'lumina-section-title' }, t('background.title')),
-            h('div', { className: 'lumina-section-description' }, t('background.localNote')),
-            h(Segmented, {
-              value: state.preferences.media, label: t('background.title'),
-              options: [{ value: 'image', label: t('background.image') }, { value: 'video', label: t('background.video') }],
-              onChange: media => actions.setPreferences({ media }),
-            }),
-            state.preferences.media !== 'solid' && h(SourceEditor, { key: state.preferences.media, type: state.preferences.media, state, actions, t }),
-            h('div', { className: 'lumina-actions' }, h('button', { type: 'button', className: 'lumina-button', onClick: actions.cleanupMedia }, t('action.cleanupMedia')))),
-          h(PaletteEditor, { state, actions, t }),
-          h('section', { className: 'lumina-section' },
-            h('div', { className: 'lumina-section-title' }, t('opacity.title')),
-            h(Range, { label: t('opacity.surface'), description: t('opacity.surfaceDescription'), value: state.preferences.surface, min: 60, max: 100, onChange: value => actions.setPreferences({ surface: value }) }),
-            h(Range, { label: t('opacity.textSurface'), description: t('opacity.textDescription'), value: state.preferences.textSurface, min: 60, max: 100, disabled: !state.preferences.protection, onChange: value => actions.setPreferences({ textSurface: value }) }),
-            h(Range, { label: t('opacity.blur'), value: state.preferences.blur, min: 0, max: 20, unit: ' px', onChange: value => actions.setPreferences({ blur: value }) }),
-            h(Range, { label: t('opacity.shade'), value: state.preferences.shade, min: 0, max: 70, onChange: value => actions.setPreferences({ shade: value }) }),
-            state.preferences.protection && state.preferences.textSurface < 70 && h('p', { className: 'lumina-warning' }, t('opacity.warning')),
-            h('div', { className: 'lumina-preference' },
-              h('div', null, h('div', null, t('opacity.protection')), h('div', { className: 'lumina-section-description' }, t('opacity.protectionDescription'))),
-              h(Switch, { checked: state.preferences.protection, onChange: value => actions.setPreferences({ protection: value }), label: t('opacity.protection') })),
-            h('div', { className: 'lumina-preference' },
-              h('div', null, h('div', null, t('video.autoplay')), h('div', { className: 'lumina-section-description' }, t('video.autoplayDescription'))),
-              h(Switch, { checked: state.preferences.autoplay && !state.reducedMotion, onChange: actions.setAutoplay, label: t('video.autoplay'), disabled: state.reducedMotion })))))
+            h(Switch, { checked: state.preferences.enabled, onChange: value => actions.setPreferences({ enabled: value }), label: t('settings.enabled') }))))
+    }
+    function LuminaSectionIcon({ size, active }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 36 36', fill: 'none', 'aria-hidden': true, style: { opacity: active ? 1 : 0.72 } },
+        h('circle', { cx: 18, cy: 15, r: 7, fill: '#8eb9d6' }),
+        h('path', { d: 'M5 25C10 20 14 20 18 24C22 28 26 27 31 22', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+        h('path', { d: 'M8 29H28', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+        h('path', { d: 'M27 4L28.2 6.8L31 8L28.2 9.2L27 12L25.8 9.2L23 8L25.8 6.8L27 4Z', fill: 'currentColor' }))
+    }
+    function LuminaSection({ useLumina, actions, t }) {
+      const state = useLumina(value => value)
+      return h('div', { className: 'lumina-settings lumina-page' },
+        h('style', null, SETTINGS_CSS),
+        !state.ready
+          ? h('div', { className: 'lumina-note' }, t('settings.loading'))
+          : h('div', { className: 'lumina-panel' },
+            h(Notice, { notice: state.notice, onDismiss: actions.dismissNotice, t }),
+            h('section', { className: 'lumina-section' },
+              h('div', { className: 'lumina-section-title' }, t('background.title')),
+              h('div', { className: 'lumina-section-description' }, t('background.localNote')),
+              h(Segmented, {
+                value: state.preferences.media, label: t('background.title'),
+                options: [{ value: 'image', label: t('background.image') }, { value: 'video', label: t('background.video') }],
+                onChange: media => actions.setPreferences({ media }),
+              }),
+              state.preferences.media !== 'solid' && h(SourceEditor, { key: state.preferences.media, type: state.preferences.media, state, actions, t }),
+              h('div', { className: 'lumina-actions' }, h('button', { type: 'button', className: 'lumina-button', onClick: actions.cleanupMedia }, t('action.cleanupMedia')))),
+            h(PaletteEditor, { state, actions, t }),
+            h('section', { className: 'lumina-section' },
+              h('div', { className: 'lumina-section-title' }, t('opacity.title')),
+              h(Range, { label: t('opacity.surface'), description: t('opacity.surfaceDescription'), value: state.preferences.surface, min: 60, max: 100, onChange: value => actions.setPreferences({ surface: value }) }),
+              h(Range, { label: t('opacity.textSurface'), description: t('opacity.textDescription'), value: state.preferences.textSurface, min: 60, max: 100, disabled: !state.preferences.protection, onChange: value => actions.setPreferences({ textSurface: value }) }),
+              h(Range, { label: t('opacity.blur'), value: state.preferences.blur, min: 0, max: 20, unit: ' px', onChange: value => actions.setPreferences({ blur: value }) }),
+              h(Range, { label: t('opacity.shade'), value: state.preferences.shade, min: 0, max: 70, onChange: value => actions.setPreferences({ shade: value }) }),
+              state.preferences.protection && state.preferences.textSurface < 70 && h('p', { className: 'lumina-warning' }, t('opacity.warning')),
+              h('div', { className: 'lumina-preference' },
+                h('div', null, h('div', null, t('opacity.protection')), h('div', { className: 'lumina-section-description' }, t('opacity.protectionDescription'))),
+                h(Switch, { checked: state.preferences.protection, onChange: value => actions.setPreferences({ protection: value }), label: t('opacity.protection') })),
+              h('div', { className: 'lumina-preference' },
+                h('div', null, h('div', null, t('video.autoplay')), h('div', { className: 'lumina-section-description' }, t('video.autoplayDescription'))),
+                h(Switch, { checked: state.preferences.autoplay && !state.reducedMotion, onChange: actions.setAutoplay, label: t('video.autoplay'), disabled: state.reducedMotion })))))
     }
 
     return {
@@ -1001,13 +1162,33 @@ window.__ModuleLoader__.load({
         const controller = createLuminaController(ctx)
         ctx.effect(() => () => controller.dispose(), 'lumina-theme: controller disposal')
         ctx.effect(() => {
+          const t = ctx.locale.bind(NS)
           const inject = () => ({ hooks: { lumina: controller.observable }, actions: controller.actions })
           ctx.slots.inject('settings.general.item', () => ctx.slots.register({
             name: 'settings.general.item', id: 'lumina-theme', order: 14, locale: NS, inject,
-          }, LuminaSettings))
+          }, LuminaGeneralRow))
           ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
             name: 'conversation.hero.frame', id: 'lumina-theme-background', inject,
           }, LuminaFrame))
+          /* The detailed tab exists only while the theme is enabled; General keeps the sole toggle. */
+          let pageOff = null
+          const syncPage = () => {
+            const snap = controller.observable.getSnapshot()
+            const shouldShow = snap.ready && snap.preferences.enabled
+            if (shouldShow === (pageOff !== null)) return
+            if (shouldShow) {
+              const section = ctx.slots.inject('settings.section', () => ctx.slots.register({
+                name: 'settings.section', id: 'lumina-theme', order: 14, locale: NS, label: () => t('settings.title'), inject,
+              }, LuminaSection))
+              const icon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+                name: 'settings.section.icon', id: 'lumina-theme',
+              }, LuminaSectionIcon))
+              pageOff = () => { section(); icon() }
+            } else { pageOff(); pageOff = null }
+          }
+          const off = controller.observable.subscribe(syncPage)
+          syncPage()
+          return () => { off(); if (pageOff !== null) pageOff() }
         }, 'lumina-theme: settings and conversation layers')
       },
     }
